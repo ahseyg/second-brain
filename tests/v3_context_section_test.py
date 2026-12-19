@@ -32,6 +32,54 @@ class SectionContextTest(unittest.TestCase):
                                        'past': ['Geçmiş', 'Tarihsel kanıt']}), encoding='utf-8')
         return self.context('Amber', '--section-role', role, '--section-map', str(profile))
 
+    def enable_profile(self):
+        profile = self.vault.parent / 'profile.json'
+        profile.write_text(json.dumps({
+            'current': ['Status', 'Durum'], 'past': ['History'],
+            '$routes': {'current': ['nerede kalmıştık', 'son durum'], 'past': ['eskiden']},
+            '$latest_topics': ['build'],
+        }), encoding='utf-8')
+        self.env['BEYIN_V3_CONTEXT_PROFILE'] = str(profile)
+        self.note.write_text('## Durum — 2026-12-03\nAmber\n> [!success] 1.0.0 build — 2026-12-01\n> retired\n\n'
+                             '> [!success] 1.1.0 build — 2026-12-02\n> live\n\n## History\nAmber\n'
+                             '> [!success] 1.0.0 build — 2026-12-01\n> original\n\n'
+                             '> [!success] 1.1.0 build — 2026-12-02\n> previous\n', encoding='utf-8')
+        return profile
+
+    def test_profile_routes_local_questions_without_filtering_history(self):
+        self.enable_profile()
+        now = self.context('Amber: nerede kalmıştık?')[0]
+        self.assertEqual(now.get('section'), 'Durum — 2026-12-03')
+        self.assertIn('live', now['text'])
+        self.assertNotIn('retired', now['text'])
+        self.assertNotIn('original', now['text'])
+        past = self.context('Amber ESKİDEN nasıldı?', '--no-sync')[0]
+        self.assertEqual(past['section'], 'History')
+        self.assertIn('original', past['text'])
+        self.assertIn('previous', past['text'])
+        self.assertNotIn('live', past['text'])
+
+    def test_profile_is_opt_in_and_explicit_scope_wins(self):
+        self.enable_profile()
+        self.assertNotIn('section', self.context('Amber eskidendi')[0])
+        record = self.context('Amber son durum', '--section', 'History')[0]
+        self.assertEqual(record['section'], 'History')
+        self.assertIn('original', record['text'])
+        self.assertNotIn('section', self.context('Amber son durum', '--no-profile')[0])
+        del self.env['BEYIN_V3_CONTEXT_PROFILE']
+        self.assertNotIn('section', self.context('Amber son durum')[0])
+
+    def test_profile_refuses_mixed_queries_and_malformed_maps_before_sync(self):
+        profile = self.enable_profile()
+        for query, extra in [('Amber son durum ve eskiden', []), ('Amber son durum', ['--also', 'eskiden']),
+                             ('Amber son durum', [])]:
+            if not extra and query.endswith('durum'):
+                profile.write_text('{"$routes":{"current":["son durum"]}}', encoding='utf-8')
+            result = run_python(self.vault / 'beyin.py', ['context', query, '--json', *extra], self.vault, self.env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn(b'retired', result.stdout + result.stderr)
+            self.assertNotIn(str(profile), (result.stdout + result.stderr).decode('utf-8'))
+
     def test_local_roles_match_different_layouts_and_keep_source_labels(self):
         self.note.write_text('## Güncel durum\nAmber 06:00\n## Geçmiş\nAmber 03:40\n', encoding='utf-8')
         other = self.vault / 'other.md'

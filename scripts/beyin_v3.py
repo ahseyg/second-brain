@@ -1658,6 +1658,65 @@ def hook_reconcile(vault: Path, state: Path, force: bool = False) -> dict:
     return result
 
 
+def _profile_words(value):
+    folded = unicodedata.normalize('NFC', value).casefold().replace('i\u0307', 'i')
+    return ' ' + ' '.join(re.findall(r'\w+', folded)) + ' '
+
+
+def _profile_scope(filename, query, alternate):
+    """Explicit process-local policy. Never discover profiles from the note tree."""
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError('duplicate key')
+        return obj
+
+    def strings(items):
+        return (isinstance(items, list) and 1 <= len(items) <= 32
+                and all(isinstance(s, str) and s.strip() and s.splitlines() == [s] for s in items))
+
+    path = Path(filename)
+    try:
+        if not path.is_absolute() or not path.is_file() or path.is_symlink():
+            raise ValueError('not a regular absolute path')
+        with path.open('rb') as stream:
+            raw = stream.read(65537)
+        if len(raw) > 65536:
+            raise ValueError('oversized')
+        profile = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique)
+    except (OSError, ValueError, RecursionError):
+        raise ValueError('cannot load local context profile; check the file or use --no-profile') from None
+    routes = profile.get('$routes') if isinstance(profile, dict) else None
+    if not isinstance(routes, dict) or not 1 <= len(routes) <= 32:
+        raise ValueError('context profile requires a nonempty $routes map')
+    topics = profile.get('$latest_topics', [])
+    if '$latest_topics' in profile and not strings(topics):
+        raise ValueError('invalid context profile topics')
+    questions = [_profile_words(query)]
+    if alternate:
+        questions.append(_profile_words(alternate))
+    matched = set()
+    for role, phrases in routes.items():
+        if (not role.strip() or role.startswith('$') or not strings(profile.get(role))
+                or not strings(phrases)):
+            raise ValueError('invalid context profile route or missing heading list')
+        for phrase in phrases:
+            words = _profile_words(phrase)
+            if not words.strip():
+                raise ValueError('empty context profile phrase')
+            if any(words in question for question in questions):
+                matched.add(role)
+    if len(matched) > 1:
+        raise ValueError('multiple context roles matched; split the query or choose --section explicitly')
+    if not matched:
+        return {}
+    role = matched.pop()
+    scope = {'section': tuple(profile[role])}
+    if role == 'current' and topics:
+        scope['latest_topics'] = topics
+    return scope
+
+
 def read_json(filename: str):
     try:
         if filename == "-":
@@ -2259,6 +2318,7 @@ def parser(note_namespace=None, is_json=False, embedded=True):
     context.add_argument("--section-map", metavar="FILE", help="Local JSON mapping roles to heading lists")
     context.add_argument("--latest-topic", action="append", metavar="TITLE",
                          help="Within a section, keep the newest dated callouts for a named topic (repeatable)")
+    context.add_argument("--no-profile", action="store_true", help="Ignore the optional local context routing profile")
     context.add_argument("--project")
     context.add_argument("--audience", choices=("internal", "public"), default="internal")
     context.add_argument("--status", action="append", dest="statuses")
@@ -3985,6 +4045,9 @@ def main(argv=None, return_result=False, outside_check=True):
                 raise ValueError("context requires a nonempty query")
             named_workspaces = []
             also = args.also[0] if args.also else None
+            profile = os.environ.get("BEYIN_V3_CONTEXT_PROFILE")
+            if profile and not (args.no_profile or args.jev or args.list_mode or section is not None):
+                params.update(_profile_scope(profile, params["query"], also))
             if params["project"] is None:
                 params["project"], named_workspaces = engine.context_workspaces(vault, params["query"])
                 if also is not None:
