@@ -1,5 +1,7 @@
 # Kurulum, güncelleme ve geri alma
 
+> **Fork kullanıcıları:** Aşağıdaki resmî kanal fork değişikliklerini içermez. Önce [fork karşılaştırma ve geri dönüş provasını](FORK.md) okuyun.
+
 Vault içindeki `beyin.py` tek giriş noktasıdır. Komutları vault klasöründe çalıştır. Aşağıdaki örneklerde macOS/Linux için `python3` kullanılır; Windows'ta bunun yerine `py -3` yazılır. Python 3.11+ gerekir.
 
 ## Git kullanmadan ilk kurulum
