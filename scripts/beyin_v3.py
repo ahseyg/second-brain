@@ -2257,6 +2257,8 @@ def parser(note_namespace=None, is_json=False, embedded=True):
     context.add_argument("--section", metavar="HEADING", help="Search only a unique level-two Markdown section per note (local only)")
     context.add_argument("--section-role", help="Select one role from a local heading map")
     context.add_argument("--section-map", metavar="FILE", help="Local JSON mapping roles to heading lists")
+    context.add_argument("--latest-topic", action="append", metavar="TITLE",
+                         help="Within a section, keep the newest dated callouts for a named topic (repeatable)")
     context.add_argument("--project")
     context.add_argument("--audience", choices=("internal", "public"), default="internal")
     context.add_argument("--status", action="append", dest="statuses")
@@ -3965,6 +3967,10 @@ def main(argv=None, return_result=False, outside_check=True):
                 if not isinstance(aliases, list) or not 1 <= len(aliases) <= 32:
                     raise ValueError("section role requires 1 to 32 headings")
                 section = tuple(aliases)
+            if args.latest_topic is not None:
+                if section is None:
+                    raise ValueError("--latest-topic requires --section or --section-role")
+                params["latest_topics"] = args.latest_topic
             if section is not None:
                 if args.jev or args.list_mode:
                     raise ValueError("section selection requires local full-record context")

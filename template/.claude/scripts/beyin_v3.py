@@ -2407,11 +2407,11 @@ class MemoryStore:
             db.execute("INSERT OR IGNORE INTO receipts VALUES (?,?)", (event_id, payload))
         return dict(event, id=event_id, status="succeeded")
 
-    def retrieve(self, query, project=None, audience="internal", statuses=None, limit=5, budget_chars=8000, strict=False, today=None, explicit=False, share="top", list_mode=False, also=None, near_name=False, term_dictionary=False, section=None):
+    def retrieve(self, query, project=None, audience="internal", statuses=None, limit=5, budget_chars=8000, strict=False, today=None, explicit=False, share="top", list_mode=False, also=None, near_name=False, term_dictionary=False, section=None, latest_topics=None):
         # explicit=True is the `beyin.py context` command: see the unscoped explicit rules below.
         return self._retrieve(query, project, audience, statuses, limit, budget_chars, strict=strict, today=today,
                               explicit=explicit, share=share, list_mode=list_mode, also=also, near_name=near_name,
-                              term_dictionary=term_dictionary, section=section)
+                              term_dictionary=term_dictionary, section=section, latest_topics=latest_topics)
 
     def candidates(self, query, project=None, audience="internal", statuses=None, limit=32, strict=False, today=None):
         """Bounded eligible candidates before any final context packing.
@@ -2891,7 +2891,7 @@ class MemoryStore:
             return set()
         return resolve_supersedes(records)[0]
 
-    def _retrieve(self, query, project=None, audience="internal", statuses=None, limit=5, budget_chars=8000, snapshot=False, strict=False, candidate_only=False, today=None, explicit=False, share="top", list_mode=False, also=None, near_name=False, term_dictionary=False, _verified=None, section=None):
+    def _retrieve(self, query, project=None, audience="internal", statuses=None, limit=5, budget_chars=8000, snapshot=False, strict=False, candidate_only=False, today=None, explicit=False, share="top", list_mode=False, also=None, near_name=False, term_dictionary=False, _verified=None, section=None, latest_topics=None):
         if audience not in ("public", "internal", "private"):
             raise ValueError("invalid audience")
         if (not isinstance(query, str) or type(limit) is not int or limit < 0
@@ -2912,6 +2912,11 @@ class MemoryStore:
         else:
             eligible, stale_count, superseded = _verified
         allowed_statuses = _allowed_statuses(statuses)
+        if latest_topics is not None:
+            if (section is None or not isinstance(latest_topics, (list, tuple)) or not 1 <= len(latest_topics) <= 32
+                    or any(not isinstance(t, str) or not t.strip() or t.splitlines() != [t] for t in latest_topics)):
+                raise ValueError("latest topics require a section and 1 to 32 single-line topic names")
+            topics = {unicodedata.normalize("NFC", t.strip()) for t in latest_topics}
         if section is not None:
             role_mode = isinstance(section, tuple)
             labels = section if role_mode else (section,)
@@ -2920,7 +2925,7 @@ class MemoryStore:
                 raise ValueError("section requires single-line headings for explicit local context")
             if _MODULE_DIR not in sys.path:
                 sys.path.insert(0, _MODULE_DIR)
-            from beyin_v3_companion import named_section
+            from beyin_v3_companion import latest_topic_blocks, named_section
             names = {unicodedata.normalize("NFC", s.strip()) for s in labels}
         if strict:
             try:
@@ -2975,6 +2980,10 @@ class MemoryStore:
                     continue
                 label, text = selected
                 record = dict(record, text=text, section=label)
+                if latest_topics is not None:
+                    record["text"], ties = latest_topic_blocks(text, topics)
+                    if ties:
+                        record["topic_ties"] = ties
             scanned.append(record)
         multi = also is not None and also != query
         if multi and today is None:

@@ -1839,15 +1839,62 @@ def headings(text, level, *, lf_only=False):
     return [offset for offset, line in _unfenced_lines(text, lf_only) if pattern.match(line)]
 
 
-def _undated_heading(label):
+def _dated_title(label):
     base, sep, stamp = label.rpartition(' — ')
     if sep and re.fullmatch(r'[0-9]{2}\.[0-9]{2}\.[0-9]{4}|[0-9]{4}-[0-9]{2}-[0-9]{2}', stamp):
         try:
-            datetime.strptime(stamp, '%d.%m.%Y' if '.' in stamp else '%Y-%m-%d')
+            date = datetime.strptime(stamp, '%d.%m.%Y' if '.' in stamp else '%Y-%m-%d')
         except ValueError:
-            return label
-        return base
-    return label
+            return label, None
+        return base, date
+    return label, None
+
+
+def _undated_heading(label):
+    return _dated_title(label)[0]
+
+
+def latest_topic_blocks(text, topics):
+    """Omit only strictly older quoted blocks of explicitly selected topics."""
+    groups = {}
+    subsection = 0
+    block = None
+    for offset, line in _unfenced_lines(text, lf_only=True):
+        if re.match(r'^ {0,3}#{3,6}(?:[ \t]|$)', line):
+            subsection = offset
+        header = re.match(r'^> \[!([\w-]+)\][+-]?[ \t]+(.+)', line)
+        if not header:
+            # An untitled or unsupported callout still starts a separate block.
+            if (block is not None and line.startswith('>') and offset == block[1]
+                    and not re.match(r'^>[ \t]*\[!', line)):
+                block[1] += len(line)
+            else:
+                block = None
+            continue
+        block = None
+        title, date = _dated_title(header[2].strip())
+        if date is None:
+            continue
+        title = unicodedata.normalize('NFC', title)
+        topic = re.sub(r'^v?[0-9]+\.[0-9]+\.[0-9]+[ \t]+', '', title)
+        if topic not in topics:
+            continue
+        block = [offset, offset + len(line)]
+        groups.setdefault((subsection, header[1], topic), []).append((date, block))
+
+    omit = []
+    ties = 0
+    for entries in groups.values():
+        latest = max(date for date, _ in entries)
+        if sum(date == latest for date, _ in entries) > 1:
+            ties += 1
+        omit.extend(span for date, span in entries if date < latest)
+    chunks, cursor = [], 0
+    for start, end in sorted(omit):
+        chunks.append(text[cursor:start])
+        cursor = end
+    chunks.append(text[cursor:])
+    return ''.join(chunks), ties
 
 
 def named_section(text, names, *, allow_date=False):

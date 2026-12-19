@@ -64,6 +64,52 @@ class SectionContextTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn(b'03:40', result.stdout + result.stderr)
 
+    def test_latest_per_topic_keeps_independent_work_and_original_source(self):
+        rows = ['> [!todo] Lab — 20.11.2026\n> Amber backlog',
+                '> [!todo] Audit — 2026-12-03\n> Amber pending',
+                '> [!success] 1.0.0 build — 20.11.2026\n> obsolete',
+                '> [!success] 1.1.0 build — 2026-12-02\n> current',
+                '> [!todo] 0.9.0 build — 01.11.2026\n> independent',
+                '> [!success] 1.0.0 shipped — 03.11.2026\n> installed']
+        args = ('--section', 'Status', '--latest-topic', 'build')
+        for items in (rows, rows[::-1]):
+            self.note.write_text('## Status\n\n' + '\n\n'.join(items), encoding='utf-8')
+            before = self.note.read_bytes()
+            record = self.context('Amber', *args)[0]
+            for word in ('backlog', 'pending', 'current', 'independent', 'installed'):
+                self.assertIn(word, record['text'])
+            self.assertNotIn('obsolete', record['text'])
+            self.assertEqual(self.context('obsolete', *args, '--no-sync'), [])
+            self.assertIn('obsolete', self.context('Amber', '--section', 'Status')[0]['text'])
+            self.assertEqual(self.note.read_bytes(), before)
+
+    def test_latest_topic_retains_ties_unknown_dates_examples_and_other_subsections(self):
+        self.note.write_text('## Status\nAmber\n> [!todo] Lab — 01.12.2026\n> retired\n\n'
+                             '> [!todo] Lab — 02.12.2026\n> first\n\n> [!todo] Lab — 2026-12-02\n> second\n\n'
+                             '> [!todo] Lab — 31.02.2026\n> invalid\n\n> [!todo] Lab\n> undated\n\n'
+                             '```md\n> [!todo] Lab — 2026-12-03\n> example\n```\n'
+                             '### Other\n> [!todo] Lab — 2026-12-04\n> unrelated\n', encoding='utf-8')
+        record = self.context('Amber', '--section', 'Status', '--latest-topic', 'Lab')[0]
+        self.assertNotIn('retired', record['text'])
+        for word in ('first', 'second', 'invalid', 'undated', 'example', 'unrelated'):
+            self.assertIn(word, record['text'])
+        self.assertEqual(record['topic_ties'], 1)
+
+    def test_older_block_stops_at_an_adjacent_untitled_callout(self):
+        self.note.write_text('## Status\nAmber\n> [!success] build — 2026-12-01\n> obsolete\n'
+                             '> [!todo]\n> independent\n\n> [!success] build — 2026-12-02\n> current\n',
+                             encoding='utf-8')
+        record = self.context('Amber', '--section', 'Status', '--latest-topic', 'build')[0]
+        self.assertNotIn('obsolete', record['text'])
+        self.assertIn('> [!todo]', record['text'])
+        self.assertIn('independent', record['text'])
+
+    def test_latest_topic_needs_a_section(self):
+        result = run_python(self.vault / 'beyin.py', ['context', 'Amber', '--latest-topic', 'Lab', '--json'],
+                            self.vault, self.env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn(b'03:40', result.stdout + result.stderr)
+
     def test_selects_before_ranking_and_preserves_default(self):
         original = self.context('Amber')
         self.assertIn('03:40', original[0]['text'])

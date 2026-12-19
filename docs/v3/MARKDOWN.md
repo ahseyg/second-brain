@@ -57,6 +57,14 @@ For mixed layouts, pass `--section-role current --section-map roles.json` instea
 
 This narrows body text before ranking; note-level metadata still participates. It is not a privacy boundary or a way to infer which decision is current. It does not restore superseded records; use `history RECORD_ID` for revision history.
 
+### Latest dated callouts per topic
+
+`python beyin.py context "Amber" --section "Status" --latest-topic build --latest-topic shipped --json` narrows only explicitly named topics before ranking. Use with either section selector. Leave it out to search the entire section, including older evidence.
+
+A callout such as `> [!success] 1.2.3 build — 2026-12-02` has topic `build`. A leading `v` is optional on a three-part numeric version; the version never determines recency. Match titles exactly (case-sensitive, NFC) after stripping that optional prefix and a valid ` — YYYY-MM-DD` or ` — DD.MM.YYYY` suffix. Only use this for topics where a newer entry replaces an earlier one.
+
+Within each note, subsection and callout type, only strictly older matching blocks are omitted. A block consists of its top-level header and consecutive `>` lines up to the next callout. Unmatched or undated blocks, unquoted text and fenced examples remain. If multiple entries share the latest date, all remain eligible and `topic_ties` counts the tied groups on that record. Ordinary context budgets still apply. This is a view, not an edit, a task closure, or proof of what is installed.
+
 ## Synchronization and task updates
 
 Markdown is authoritative. `sync()` reads sources and replaces their derived record projection in one SQLite transaction. Edits, deletions and renames converge on the next explicit call. Ingest/update/delete events are recorded for real projection changes, with no extra events for an unchanged sync. Source hashes prevent retrieval from returning a changed source before synchronization. Duplicate source IDs are quarantined rather than choosing a winning file. Warnings and conflicts are returned explicitly; a conflict pass reports `status: conflict`, a warning-only pass reports `status: degraded`, and a clean pass reports `status: succeeded`.
