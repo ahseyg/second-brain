@@ -2254,6 +2254,9 @@ def parser(note_namespace=None, is_json=False, embedded=True):
                          help="Search one additional wording in the same local scope and alternate unique results")
     context.add_argument("--file", help="JSON retrieval arguments, or - for stdin")
     context.add_argument("--harness", choices=("codex", "claude", "antigravity", "hermes", "opencode", "omp", "kiro", "pi", "dsh", "openbot"), default="codex")
+    context.add_argument("--section", metavar="HEADING", help="Search only a unique level-two Markdown section per note (local only)")
+    context.add_argument("--section-role", help="Select one role from a local heading map")
+    context.add_argument("--section-map", metavar="FILE", help="Local JSON mapping roles to heading lists")
     context.add_argument("--project")
     context.add_argument("--audience", choices=("internal", "public"), default="internal")
     context.add_argument("--status", action="append", dest="statuses")
@@ -3953,6 +3956,19 @@ def main(argv=None, return_result=False, outside_check=True):
                     if explicit_share is None:
                         explicit_share = file_share
                 params.update(supplied)
+            section = args.section
+            if args.section_role is not None or args.section_map is not None:
+                if section is not None or not args.section_role or not args.section_map:
+                    raise ValueError("use --section-role and --section-map together, without --section")
+                mapping = read_json(args.section_map)
+                aliases = mapping.get(args.section_role) if isinstance(mapping, dict) else None
+                if not isinstance(aliases, list) or not 1 <= len(aliases) <= 32:
+                    raise ValueError("section role requires 1 to 32 headings")
+                section = tuple(aliases)
+            if section is not None:
+                if args.jev or args.list_mode:
+                    raise ValueError("section selection requires local full-record context")
+                params["section"] = section
             if args.near_name:
                 params["near_name"] = True
             if args.project is not None:

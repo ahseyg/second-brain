@@ -1811,12 +1811,8 @@ def clip(text, budget, tail=False, both=False, *, rules_report=None, repeated=No
     return marker + text[-keep:] if tail else text[:keep] + marker
 
 
-def headings(text, level, *, lf_only=False):
-    """Real Markdown headings, excluding examples inside fenced code blocks.
-
-    A BOM at the start of the file is not part of the first line: its heading offset
-    points just after the BOM (#1412)."""
-    found, fence, offset = [], None, 0
+def _unfenced_lines(text, lf_only):
+    fence, offset = None, 0
     # Excerpts use multiline anchors, so only LF starts a fence there.
     lines_in = io.StringIO(text) if lf_only else text.splitlines(keepends=True)
     for line in lines_in:
@@ -1829,10 +1825,47 @@ def headings(text, level, *, lf_only=False):
                 fence = None
         elif match:
             fence = match[1]
-        elif re.match(r'^#{' + str(level) + r'} [^\n]+', line):
-            found.append(offset)
+        else:
+            yield offset, line
         offset += len(line)
-    return found
+
+
+def headings(text, level, *, lf_only=False):
+    """Real Markdown headings, excluding examples inside fenced code blocks.
+
+    A BOM at the start of the file is not part of the first line: its heading offset
+    points just after the BOM (#1412)."""
+    pattern = re.compile(r'^#{' + str(level) + r'} [^\n]+')
+    return [offset for offset, line in _unfenced_lines(text, lf_only) if pattern.match(line)]
+
+
+def _undated_heading(label):
+    base, sep, stamp = label.rpartition(' — ')
+    if sep and re.fullmatch(r'[0-9]{2}\.[0-9]{2}\.[0-9]{4}|[0-9]{4}-[0-9]{2}-[0-9]{2}', stamp):
+        try:
+            datetime.strptime(stamp, '%d.%m.%Y' if '.' in stamp else '%Y-%m-%d')
+        except ValueError:
+            return label
+        return base
+    return label
+
+
+def named_section(text, names, *, allow_date=False):
+    """One exact H2 subtree, never a fenced example or an ambiguous first match."""
+    start = stop = None
+    for offset, line in _unfenced_lines(text, lf_only=True):
+        heading = re.match(r'^ {0,3}(#{1,2})(?=[ \t]|$)', line.rstrip('\r\n'))
+        if not heading:
+            continue
+        if start is not None and stop is None:
+            stop = offset
+        label = re.sub(r'[ \t]+#+[ \t]*$', '', line[heading.end():].rstrip('\r\n')).strip()
+        label = unicodedata.normalize('NFC', label)
+        if heading[1] == '##' and (label in names or (allow_date and _undated_heading(label) in names)):
+            if start is not None:
+                return None
+            start, selected = offset, label
+    return (selected, text[start:stop].rstrip()) if start is not None else None
 
 
 def handoff_card(text):

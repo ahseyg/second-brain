@@ -2407,11 +2407,11 @@ class MemoryStore:
             db.execute("INSERT OR IGNORE INTO receipts VALUES (?,?)", (event_id, payload))
         return dict(event, id=event_id, status="succeeded")
 
-    def retrieve(self, query, project=None, audience="internal", statuses=None, limit=5, budget_chars=8000, strict=False, today=None, explicit=False, share="top", list_mode=False, also=None, near_name=False, term_dictionary=False):
+    def retrieve(self, query, project=None, audience="internal", statuses=None, limit=5, budget_chars=8000, strict=False, today=None, explicit=False, share="top", list_mode=False, also=None, near_name=False, term_dictionary=False, section=None):
         # explicit=True is the `beyin.py context` command: see the unscoped explicit rules below.
         return self._retrieve(query, project, audience, statuses, limit, budget_chars, strict=strict, today=today,
                               explicit=explicit, share=share, list_mode=list_mode, also=also, near_name=near_name,
-                              term_dictionary=term_dictionary)
+                              term_dictionary=term_dictionary, section=section)
 
     def candidates(self, query, project=None, audience="internal", statuses=None, limit=32, strict=False, today=None):
         """Bounded eligible candidates before any final context packing.
@@ -2891,7 +2891,7 @@ class MemoryStore:
             return set()
         return resolve_supersedes(records)[0]
 
-    def _retrieve(self, query, project=None, audience="internal", statuses=None, limit=5, budget_chars=8000, snapshot=False, strict=False, candidate_only=False, today=None, explicit=False, share="top", list_mode=False, also=None, near_name=False, term_dictionary=False, _verified=None):
+    def _retrieve(self, query, project=None, audience="internal", statuses=None, limit=5, budget_chars=8000, snapshot=False, strict=False, candidate_only=False, today=None, explicit=False, share="top", list_mode=False, also=None, near_name=False, term_dictionary=False, _verified=None, section=None):
         if audience not in ("public", "internal", "private"):
             raise ValueError("invalid audience")
         if (not isinstance(query, str) or type(limit) is not int or limit < 0
@@ -2912,6 +2912,16 @@ class MemoryStore:
         else:
             eligible, stale_count, superseded = _verified
         allowed_statuses = _allowed_statuses(statuses)
+        if section is not None:
+            role_mode = isinstance(section, tuple)
+            labels = section if role_mode else (section,)
+            if (not explicit or strict or snapshot or list_mode or candidate_only or not labels
+                    or any(not isinstance(s, str) or not s.strip() or s.splitlines() != [s] for s in labels)):
+                raise ValueError("section requires single-line headings for explicit local context")
+            if _MODULE_DIR not in sys.path:
+                sys.path.insert(0, _MODULE_DIR)
+            from beyin_v3_companion import named_section
+            names = {unicodedata.normalize("NFC", s.strip()) for s in labels}
         if strict:
             try:
                 if _MODULE_DIR not in sys.path:
@@ -2958,6 +2968,13 @@ class MemoryStore:
                         record.pop(key, None)
                     elif isinstance(record.get(key), str):
                         record[key] = redact_task_fields(record[key], self.state_dir, preserve_status=True)[0]
+            if section is not None:
+                # Only narrow verified, live records. Never re-read the path or change the index.
+                selected = named_section(record["text"], names, allow_date=role_mode)
+                if selected is None:
+                    continue
+                label, text = selected
+                record = dict(record, text=text, section=label)
             scanned.append(record)
         multi = also is not None and also != query
         if multi and today is None:

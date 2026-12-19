@@ -47,6 +47,16 @@ For `kind: inference` or `kind: preference`, optional `validity` is `current` (t
 
 Use `beyin.py history RECORD_ID` to inspect a rejected inference and its reason/date deliberately. The command synchronizes first, like `context`, so an edit made just before it is already recorded. History requires the current source to pass the same visibility, trust and source-hash checks; older event snapshots are labeled history, not current evidence. A record whose source was deleted or no longer passes validation keeps its audit trail, ending in a `delete` event, for the 30-day event retention window (see RUNTIME.md), under the visibility and trust of that last snapshot; `sync` reports why a source was dropped. If a rejected claim was also written into a broader current source such as `Core.md`, correct that source explicitly; metadata on a separate note cannot retract prose elsewhere.
 
+## Optional section scope (fork)
+
+`python beyin.py context "Amber" --section "Güncel karar" --json` searches the selected part of each eligible note. To ask about evidence kept in the same note, select `--section "Tarihsel kanıt"` instead. Omitting `--section` keeps the original behavior. This option is for local full-record context, not `--list`, `--jev` or automatic hooks.
+
+Use one unique `##` heading per note. Its title must match exactly (case-sensitive, NFC, without the hashes). Nested subheadings belong to the section until the next `#` or `##` heading. Fenced examples are not headings. Notes with no match or duplicate matching headings are skipped, not returned in full. Each selected record carries `section`; the original source and its hash still identify the whole note. Normal limits and clipping apply.
+
+For mixed layouts, pass `--section-role current --section-map roles.json` instead of `--section`. Keep this JSON file local, outside the code repository. Example: `{"current":["Status","Current decision"],"past":["History"]}`. Each selected role accepts 1–32 nonempty single-line names. Role lookup also accepts a heading ending in ` — DD.MM.YYYY` or ` — YYYY-MM-DD` (valid calendar dates only). The actual heading is returned, including its date. Two matching headings in one note are ambiguous even if the dates differ; that note is skipped. A date is not evidence of freshness. The caller chooses the role; automatic hooks do not use this map.
+
+This narrows body text before ranking; note-level metadata still participates. It is not a privacy boundary or a way to infer which decision is current. It does not restore superseded records; use `history RECORD_ID` for revision history.
+
 ## Synchronization and task updates
 
 Markdown is authoritative. `sync()` reads sources and replaces their derived record projection in one SQLite transaction. Edits, deletions and renames converge on the next explicit call. Ingest/update/delete events are recorded for real projection changes, with no extra events for an unchanged sync. Source hashes prevent retrieval from returning a changed source before synchronization. Duplicate source IDs are quarantined rather than choosing a winning file. Warnings and conflicts are returned explicitly; a conflict pass reports `status: conflict`, a warning-only pass reports `status: degraded`, and a clean pass reports `status: succeeded`.
