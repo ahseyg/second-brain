@@ -2404,6 +2404,92 @@ def separate_identity(records, room, report):
     return records
 
 
+OPENING_THREADS_CONFIG_ENV = 'BEYIN_V3_OPENING_THREADS_CONFIG'
+OPENING_THREADS_CONFIG_LIMIT = 16_384
+OPENING_THREAD_NAMES = ('Threads.md', 'Active Threads.md')
+
+
+def _opening_threads_config(raw_path):
+    """Read a trusted, explicitly named local config; never discover settings."""
+    try:
+        config_path = Path(raw_path)
+        if not config_path.is_absolute() or '..' in config_path.parts:
+            return None
+        if os.name == 'nt' and (len(config_path.drive) != 2 or ':' in raw_path[2:]):
+            return None
+        for part in reversed(config_path.parents):
+            info = part.lstat()
+            if not stat.S_ISDIR(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+                return None
+        before = config_path.lstat()
+        if not stat.S_ISREG(before.st_mode) or getattr(before, 'st_file_attributes', 0) & 0x400:
+            return None
+        flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0)
+        descriptor = os.open(config_path, flags)
+        with os.fdopen(descriptor, 'rb') as stream:
+            opened = os.fstat(stream.fileno())
+            if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(before, opened):
+                return None
+            raw = stream.read(OPENING_THREADS_CONFIG_LIMIT + 1)
+        if len(raw) > OPENING_THREADS_CONFIG_LIMIT:
+            return None
+
+        def unique_object(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError('duplicate config key')
+                result[key] = value
+            return result
+
+        data = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_object)
+    except (OSError, UnicodeError, ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or set(data) != {'source_directory', 'source_name', 'headings'}:
+        return None
+    directory_name, source_name, names = (data['source_directory'], data['source_name'], data['headings'])
+    if (not isinstance(directory_name, str) or not directory_name.isprintable()
+            or '\\' in directory_name or ':' in directory_name
+            or any(not part or part.endswith(('.', ' ')) for part in directory_name.split('/'))
+            or source_name not in OPENING_THREAD_NAMES
+            or not isinstance(names, list) or not 1 <= len(names) <= 8
+            or any(not isinstance(name, str) or not name.strip() or not name.isprintable() for name in names)):
+        return None
+    names = [unicodedata.normalize('NFC', name) for name in names]
+    if len(set(names)) != len(names):
+        return None
+    return directory_name, source_name, names
+
+
+def _opening_threads_sections(store, raw_path):
+    """One opening block; no partial selection when any requested H2 is unavailable."""
+    try:
+        from beyin_v3_parts import read_switches
+        if 'seed/companion' not in read_switches(store.vault_root)['off']:
+            return []
+        config = _opening_threads_config(raw_path)
+        if config is None:
+            return []
+        source_directory, source_name, names = config
+        snapshot = store.source_snapshot([source_name], budget_chars=200000,
+                                         source_directory=source_directory)
+    except Exception:
+        return []
+    if snapshot.get('stale_excluded') or snapshot.get('truncated') or len(snapshot.get('records', ())) != 1:
+        return []
+    record = snapshot['records'][0]
+    if record.get('source') != f'{source_directory}/{source_name}':
+        return []
+    selected = []
+    for name in names:
+        section = named_section(record.get('text', ''), {name})
+        if section is None:
+            return []
+        selected.append(section[1])
+    label = f"\n[{one_line(record['source'])}]\n"
+    return [(label, inert_labels('\n\n'.join(selected)), 'Threads.md')]
+
+
 def context(store, budget, session, harness, query='', receipt='', warning='', project=None, report=None,
             rules_project=None, loaded=None, *, ambient_snapshot=True, identity_bytes=0):
     """Budget actual displayed text, not repeated JSON metadata; never cut a record header.
@@ -2452,6 +2538,9 @@ def context(store, budget, session, harness, query='', receipt='', warning='', p
         notice += 'Changed companion sources excluded; read current files.\n'
     sections = [(f'\n[{one_line(r["source"])}]\n', r['text'], Path(r['source']).name)
                 for r in records]
+    opening_threads = os.environ.get(OPENING_THREADS_CONFIG_ENV) if disabled and not query else None
+    if opening_threads:
+        sections.extend(_opening_threads_sections(store, opening_threads))
     project_record = project_rule_record(store, rules_project)
     if project_record:
         sections.append((f"\n[{one_line(project_record['source'])}]\n", project_record['text'], 'Kurallar.md'))
@@ -2828,6 +2917,9 @@ def context(store, budget, session, harness, query='', receipt='', warning='', p
     for record in ranked.get('records', []):
         # An ambient snapshot can otherwise reintroduce the same handoff as an ordinary note.
         if disabled and not query and Path(record['source']).name in NAMES:
+            continue
+        # Even a failed selection must not fall back to the entire note.
+        if opening_threads and Path(record['source']).name in OPENING_THREAD_NAMES:
             continue
         if record['source'] in used:
             continue
