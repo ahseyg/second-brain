@@ -1,0 +1,13 @@
+{
+  "current": ["Güncel durum", "Güncel karar", "Current status"],
+  "past": ["Geçmiş", "Tarihsel kanıt", "History"],
+  "projects": ["Projeler", "Open projects"],
+  "devices": ["Kurulu sürüm", "Installed version"],
+  "$routes": {
+    "current": ["nerede kalmıştık", "son durum", "where were we"],
+    "past": ["eskiden", "önceki karar", "previously"],
+    "projects": ["hangi projeler açık", "open projects"],
+    "devices": ["hangi sürüm kurulu", "installed version"]
+  },
+  "$latest_topics": ["kodda", "çıktı", "build"]
+}

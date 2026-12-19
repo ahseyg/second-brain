@@ -59,6 +59,8 @@ This narrows body text before ranking; note-level metadata still participates. I
 
 ### Optional local question routing
 
+See the [numbered Obsidian vault](examples/numbered-vault/README.md) for a disposable CLI example with an existing project tree, a separate open-threads note and excluded raw input.
+
 Set `BEYIN_V3_CONTEXT_PROFILE` only for the intended CLI process to the absolute path of a trusted, private JSON file. No profile is discovered by default. Extend the heading map above, for example:
 
 ```json

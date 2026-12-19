@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "parts": {
+    "seed/companion": "off",
+    "seed/person-template": "off",
+    "hooks/claude": "off",
+    "hooks/codex": "off",
+    "jobs/skill-mirror": "off",
+    "jobs/receipt-gate": "off"
+  }
+}
